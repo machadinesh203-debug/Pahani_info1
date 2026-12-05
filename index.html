@@ -308,8 +308,8 @@
 
 <script>
     // --- SUPABASE CLOUD CONFIG ---
-    const SUPABASE_URL = '[https://machadinesh203-debug.github.io/Pahani_info1/]';
-    const SUPABASE_ANON_KEY = '(https://machadinesh203-debug.github.io/Pahani_info1/)';
+    const SUPABASE_URL = 'https://kfnmfzwikznmlfocpsyd.supabase.co';
+    const SUPABASE_ANON_KEY = 'sb_publishable_QH9uXm4UBZiaw7eO3nLAlw_qj0l5uZm'; // Supabase -> Project Settings -> API -> anon public key ikkada veyyandi
     const SUPABASE_TABLE = 'manda_info';
     const SUPABASE_ROW_ID = 'main_state';
 
@@ -319,6 +319,7 @@
     let memoryStore = { gpos: {}, villageData: {} };
     let usingLocalStorage = true;
     let usingCloudSync = false;
+    let lastCloudError = '';
 
     function getNormalizedSupabaseUrl() {
         const raw = String(SUPABASE_URL || '').trim();
@@ -371,6 +372,9 @@
     async function fetchCloudData() {
         if (!isCloudConfigured()) {
             usingCloudSync = false;
+            lastCloudError = window.location.protocol === 'file:'
+                ? 'Open via HTTP/HTTPS server (not file://)'
+                : 'Add valid SUPABASE_ANON_KEY';
             return null;
         }
         try {
@@ -387,6 +391,7 @@
             if (!res.ok) throw new Error(`HTTP ${res.status}`);
             const rows = await res.json();
             usingCloudSync = true;
+            lastCloudError = '';
             if (Array.isArray(rows) && rows.length > 0 && rows[0].payload) {
                 return {
                     gpos: rows[0].payload.gpos || {},
@@ -396,6 +401,7 @@
             return { gpos: {}, villageData: {} };
         } catch (err) {
             usingCloudSync = false;
+            lastCloudError = err.message || 'Fetch failed';
             return null;
         }
     }
@@ -403,6 +409,9 @@
     async function pushCloudData(dataObj) {
         if (!isCloudConfigured()) {
             usingCloudSync = false;
+            lastCloudError = window.location.protocol === 'file:'
+                ? 'Open via HTTP/HTTPS server (not file://)'
+                : 'Add valid SUPABASE_ANON_KEY';
             return false;
         }
         try {
@@ -427,9 +436,11 @@
             });
             if (!res.ok) throw new Error(`HTTP ${res.status}`);
             usingCloudSync = true;
+            lastCloudError = '';
             return true;
         } catch (err) {
             usingCloudSync = false;
+            lastCloudError = err.message || 'Push failed';
             return false;
         }
     }
@@ -619,7 +630,7 @@
         } else if (window.location.protocol === 'file:') {
             storageInfo.innerText = `Storage: Local file mode (open via http/server for cross-device cloud sync; ${gpoKeys.length} GPOs saved).`;
         } else if (usingLocalStorage) {
-            storageInfo.innerText = `Storage: Browser localStorage active (${gpoKeys.length} GPOs saved).`;
+            storageInfo.innerText = `Storage: Browser localStorage only${lastCloudError ? ` (${lastCloudError})` : ''} (${gpoKeys.length} GPOs saved).`;
         } else {
             storageInfo.innerText = `Storage: Session memory active (${gpoKeys.length} GPOs in current tab).`;
         }
