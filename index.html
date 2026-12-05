@@ -307,9 +307,9 @@
 </div>
 
 <script>
-    // --- SUPABASE CLOUD CONFIG (Example: https://xxxx.supabase.co) ---
-    const SUPABASE_URL = '[https://kfnmfzwikznmlfocpsyd.supabase.co]';
-    const SUPABASE_ANON_KEY = '(https://kfnmfzwikznmlfocpsyd.supabase.co)';
+    // --- SUPABASE CLOUD CONFIG ---
+    const SUPABASE_URL = 'https://kfnmfzwikznmlfocpsyd.supabase.co';
+    const SUPABASE_ANON_KEY = 'YOUR_SUPABASE_ANON_KEY';
     const SUPABASE_TABLE = 'manda_info';
     const SUPABASE_ROW_ID = 'main_state';
 
@@ -455,7 +455,6 @@
         return cloudSaved || localSaved;
     }
 
-    // Sync updates across browser tabs automatically
     window.addEventListener('storage', function(event) {
         if (event.key === STORAGE_KEY) {
             appData = loadLocalData();
@@ -463,7 +462,6 @@
         }
     });
 
-    // Poll cloud periodically so other devices/incognito stay synced
     setInterval(async function() {
         if (!currentRole || !isCloudConfigured()) return;
         const latestCloud = await fetchCloudData();
@@ -671,7 +669,6 @@
         }
     }
 
-    // Parse Pahani .xls / .xlsx (handles report title banner row automatically)
     function parsePahaniSheet(sheet) {
         const matrix = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
         if (!matrix || !matrix.length) return [];
@@ -773,7 +770,6 @@
         onVillageFilterChange();
     }
 
-    // Return ONLY clean base survey number (e.g. "168", "500")
     function getBaseSurvey(row) {
         const baseKey = Object.keys(row).find(k => k.toLowerCase().trim() === 'base survey no' || k.toLowerCase().includes('base survey'));
         const fallbackKey = Object.keys(row).find(k => k.toLowerCase().includes('survey') || k.toLowerCase().includes('sy'));
@@ -806,7 +802,6 @@
             }
         });
 
-        // Populate Base Survey Number dropdown (only clean base numbers)
         const surveySet = new Set();
         const khataSet = new Set();
 
@@ -898,7 +893,6 @@
         window.print();
     }
 
-    // Initial cloud pull on page load
     syncFromSource();
 </script>
 
