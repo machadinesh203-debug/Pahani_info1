@@ -82,6 +82,8 @@
         button.secondary:hover { background-color: #334155; }
         button.success { background-color: #15803d; }
         button.success:hover { background-color: #166534; }
+        button.info { background-color: #0284c7; }
+        button.info:hover { background-color: #0369a1; }
         button.danger { background-color: #dc2626; min-height: 36px; padding: 0.35rem 0.65rem; font-size: 0.82rem; }
         button.edit-btn { background-color: #0284c7; min-height: 36px; padding: 0.35rem 0.65rem; font-size: 0.82rem; }
         button.logout-btn { background-color: #ef4444; min-height: 36px; padding: 0.35rem 0.75rem; font-size: 0.85rem; }
@@ -180,7 +182,7 @@
             <label>Password</label>
             <input type="password" id="loginPass" placeholder="Enter password" autocomplete="current-password" onkeypress="if(event.key==='Enter') handleLogin()">
         </div>
-        <button style="width: 100%;" onclick="handleLogin()">Login</button>
+        <button id="loginBtn" style="width: 100%;" onclick="handleLogin()">Login</button>
         <p id="loginError" style="color: #dc2626; font-size: 0.88rem; display: none; margin-top: 0.75rem;">Invalid Username or Password!</p>
     </div>
 
@@ -230,7 +232,7 @@
                     </select>
                 </div>
                 <div class="form-group">
-                    <label>Choose Pahani Excel File (.xls, .xlsx)</label>
+                    <label>Choose Pahani Excel File (.xls, .xlsx, .csv)</label>
                     <input type="file" id="excelFileInput" accept=".xls,.xlsx,.csv">
                 </div>
                 <button onclick="handleExcelUpload()">Upload & Update Pahani Data</button>
@@ -263,9 +265,10 @@
         <div class="toolbar">
             <div>
                 <h3 style="margin: 0;" id="viewerTitle">Village Pahani Records</h3>
-                <span id="recordCount" style="font-weight: 600; color: var(--muted); font-size: 0.88rem;">0 Records</span>
+                <span id="recordCount" style="font-weight: 600; color: var(--muted); font-size: 0.88rem;">Select a village to view records</span>
             </div>
             <div class="action-btns">
+                <button class="info" onclick="manualCloudRefresh()" id="syncBtn">Sync Data</button>
                 <button class="success" onclick="exportToExcel()">Export Excel (.xlsx)</button>
                 <button class="secondary" onclick="printOrSavePdf()">Print / PDF</button>
             </div>
@@ -275,31 +278,33 @@
             <div>
                 <label>Filter: Village Wise</label>
                 <select id="filterVillage" onchange="onVillageFilterChange()">
-                    <option value="">All Allocated Villages</option>
+                    <option value="">-- Select Village --</option>
                 </select>
             </div>
             <div>
                 <label>Filter: Base Survey No.</label>
-                <select id="filterSurvey" onchange="applyFilters()">
+                <select id="filterSurvey" onchange="applyFilters()" disabled>
                     <option value="">All Base Survey Numbers</option>
                 </select>
             </div>
             <div>
                 <label>Filter: Khata No.</label>
-                <select id="filterKhata" onchange="applyFilters()">
+                <select id="filterKhata" onchange="applyFilters()" disabled>
                     <option value="">All Khata Numbers</option>
                 </select>
             </div>
             <div>
                 <label>Universal Search</label>
-                <input type="text" id="searchBox" onkeyup="applyFilters()" placeholder="Name, Passbook, Survey, Khata...">
+                <input type="text" id="searchBox" onkeyup="applyFilters()" placeholder="Select a village first..." disabled>
             </div>
         </div>
 
         <div class="table-wrapper">
             <table id="pahaniTable">
                 <thead id="pahaniHead"></thead>
-                <tbody id="pahaniBody"></tbody>
+                <tbody id="pahaniBody">
+                    <tr><td style="text-align:center; padding: 2rem; color: #64748b;">Please select a village from the dropdown above to load Pahani records.</td></tr>
+                </tbody>
             </table>
         </div>
     </div>
@@ -309,7 +314,7 @@
 <script>
     // --- SUPABASE CLOUD CONFIG ---
     const SUPABASE_URL = 'https://kfnmfzwikznmlfocpsyd.supabase.co';
-    const SUPABASE_ANON_KEY = 'sb_publishable_QH9uXm4UBZiaw7eO3nLAlw_qj0l5uZm'; // Supabase -> Project Settings -> API -> anon public key ikkada veyyandi
+    const SUPABASE_ANON_KEY = 'sb_publishable_QH9uXm4UBZiaw7eO3nLAlw_qj0l5uZm';
     const SUPABASE_TABLE = 'manda_info';
     const SUPABASE_ROW_ID = 'main_state';
 
@@ -320,6 +325,25 @@
     let usingLocalStorage = true;
     let usingCloudSync = false;
     let lastCloudError = '';
+    let cloudSyncInFlight = null;
+
+    // Helper: Normalize village names to avoid trailing space / case mismatches
+    function normalizeVillageKey(name) {
+        return String(name || '').trim().replace(/\s+/g, ' ').toLowerCase();
+    }
+
+    // Helper: Find matching village records regardless of minor casing/spacing differences
+    function getRecordsForVillage(villageName) {
+        if (!villageName || !appData || !appData.villageData) return [];
+        if (Array.isArray(appData.villageData[villageName])) {
+            return appData.villageData[villageName];
+        }
+        const target = normalizeVillageKey(villageName);
+        const matchedKey = Object.keys(appData.villageData).find(k => normalizeVillageKey(k) === target);
+        return matchedKey && Array.isArray(appData.villageData[matchedKey])
+            ? appData.villageData[matchedKey]
+            : [];
+    }
 
     function getNormalizedSupabaseUrl() {
         const raw = String(SUPABASE_URL || '').trim();
@@ -382,6 +406,7 @@
             const endpoint = `${baseUrl}/rest/v1/${SUPABASE_TABLE}?id=eq.${encodeURIComponent(SUPABASE_ROW_ID)}&select=payload`;
             const res = await fetch(endpoint, {
                 method: 'GET',
+                cache: 'no-store',
                 headers: {
                     'apikey': SUPABASE_ANON_KEY.trim(),
                     'Authorization': `Bearer ${SUPABASE_ANON_KEY.trim()}`,
@@ -447,16 +472,42 @@
 
     let appData = loadLocalData();
 
-    async function syncFromSource() {
-        const localData = loadLocalData();
-        const cloudData = await fetchCloudData();
-        if (cloudData) {
-            appData = cloudData;
-            saveLocalData(appData);
-            return appData;
+    function syncFromSource({ refreshUiOnChange = true } = {}) {
+        appData = loadLocalData();
+        if (!isCloudConfigured()) {
+            return Promise.resolve(appData);
         }
-        appData = localData;
-        return appData;
+        if (cloudSyncInFlight) {
+            return cloudSyncInFlight;
+        }
+        cloudSyncInFlight = (async () => {
+            try {
+                const cloudData = await fetchCloudData();
+                if (cloudData) {
+                    const changed = JSON.stringify(appData) !== JSON.stringify(cloudData);
+                    appData = cloudData;
+                    saveLocalData(appData);
+                    if (changed && refreshUiOnChange) {
+                        refreshActiveViews();
+                    }
+                }
+                return appData;
+            } finally {
+                cloudSyncInFlight = null;
+            }
+        })();
+        return cloudSyncInFlight;
+    }
+
+    async function manualCloudRefresh() {
+        const btn = document.getElementById('syncBtn');
+        const origText = btn.innerText;
+        btn.innerText = 'Syncing...';
+        btn.disabled = true;
+        await syncFromSource({ refreshUiOnChange: true });
+        refreshActiveViews();
+        btn.innerText = origText;
+        btn.disabled = false;
     }
 
     async function saveData() {
@@ -473,15 +524,9 @@
         }
     });
 
-    setInterval(async function() {
+    setInterval(function() {
         if (!currentRole || !isCloudConfigured()) return;
-        const latestCloud = await fetchCloudData();
-        if (!latestCloud) return;
-        if (JSON.stringify(appData) !== JSON.stringify(latestCloud)) {
-            appData = latestCloud;
-            saveLocalData(appData);
-            refreshActiveViews();
-        }
+        syncFromSource({ refreshUiOnChange: true });
     }, 15000);
 
     let currentUser = null;
@@ -489,23 +534,38 @@
     let activeRecords = [];
     let currentFilteredRecords = [];
 
+    function setupViewerFilters(villages, preserveSelected = false) {
+        const vSelect = document.getElementById('filterVillage');
+        const prevSelected = preserveSelected ? vSelect.value : '';
+        const list = (villages || []).map(v => String(v).trim()).filter(Boolean);
+
+        vSelect.innerHTML = '<option value="">-- Select Village --</option>';
+        list.forEach(v => {
+            vSelect.innerHTML += `<option value="${v}">${v}</option>`;
+        });
+
+        if (prevSelected && list.some(v => normalizeVillageKey(v) === normalizeVillageKey(prevSelected))) {
+            const matchedOption = list.find(v => normalizeVillageKey(v) === normalizeVillageKey(prevSelected));
+            vSelect.value = matchedOption;
+        } else {
+            vSelect.value = '';
+        }
+
+        onVillageFilterChange();
+    }
+
     function refreshActiveViews() {
         if (!currentRole) return;
         if (currentRole === 'admin') {
             refreshAdminUI();
-            setupViewerFilters(Object.keys(appData.villageData));
+            setupViewerFilters(Object.keys(appData.villageData), true);
         } else if (currentRole === 'gpo' && appData.gpos[currentUser]) {
-            const prevVillage = document.getElementById('filterVillage').value;
-            setupViewerFilters(appData.gpos[currentUser].villages);
-            if (prevVillage && appData.gpos[currentUser].villages.includes(prevVillage)) {
-                document.getElementById('filterVillage').value = prevVillage;
-                onVillageFilterChange();
-            }
+            setupViewerFilters(appData.gpos[currentUser].villages, true);
         }
     }
 
-    async function handleLogin() {
-        await syncFromSource();
+    function handleLogin() {
+        appData = loadLocalData();
         const u = document.getElementById('loginUser').value.trim();
         const p = document.getElementById('loginPass').value.trim();
         const err = document.getElementById('loginError');
@@ -514,20 +574,38 @@
             currentUser = 'Admin';
             currentRole = 'admin';
             err.style.display = 'none';
-            await loadDashboard();
+            renderDashboardImmediate();
+            syncFromSource({ refreshUiOnChange: true });
         } else if (Object.prototype.hasOwnProperty.call(appData.gpos, u) && appData.gpos[u].pass === p) {
             currentUser = u;
             currentRole = 'gpo';
             err.style.display = 'none';
-            await loadDashboard();
+            renderDashboardImmediate();
+            syncFromSource({ refreshUiOnChange: true });
         } else {
-            err.style.display = 'block';
+            const loginBtn = document.getElementById('loginBtn');
+            loginBtn.innerText = 'Checking...';
+            loginBtn.disabled = true;
+            syncFromSource({ refreshUiOnChange: false }).then(latest => {
+                loginBtn.innerText = 'Login';
+                loginBtn.disabled = false;
+                if (Object.prototype.hasOwnProperty.call(latest.gpos, u) && latest.gpos[u].pass === p) {
+                    currentUser = u;
+                    currentRole = 'gpo';
+                    err.style.display = 'none';
+                    renderDashboardImmediate();
+                } else {
+                    err.style.display = 'block';
+                }
+            });
         }
     }
 
     function logout() {
         currentUser = null;
         currentRole = null;
+        activeRecords = [];
+        currentFilteredRecords = [];
         document.getElementById('loginSection').style.display = 'block';
         document.getElementById('adminDashboard').style.display = 'none';
         document.getElementById('recordsSection').style.display = 'none';
@@ -536,8 +614,7 @@
         document.getElementById('loginPass').value = '';
     }
 
-    async function loadDashboard() {
-        await syncFromSource();
+    function renderDashboardImmediate() {
         document.getElementById('loginSection').style.display = 'none';
         document.getElementById('userControls').style.display = 'flex';
         document.getElementById('recordsSection').style.display = 'block';
@@ -545,15 +622,15 @@
         if (currentRole === 'admin') {
             document.getElementById('userDisplay').innerText = 'Logged in: Admin';
             document.getElementById('adminDashboard').style.display = 'block';
-            document.getElementById('viewerTitle').innerText = 'All Villages Pahani Preview (Admin)';
+            document.getElementById('viewerTitle').innerText = 'Village Pahani Preview (Admin)';
             refreshAdminUI();
-            setupViewerFilters(Object.keys(appData.villageData));
+            setupViewerFilters(Object.keys(appData.villageData), false);
         } else {
             const gpoObj = appData.gpos[currentUser];
             document.getElementById('userDisplay').innerText = `GPO: ${gpoObj.name}`;
             document.getElementById('adminDashboard').style.display = 'none';
             document.getElementById('viewerTitle').innerText = `Pahani Records - ${gpoObj.name}`;
-            setupViewerFilters(gpoObj.villages);
+            setupViewerFilters(gpoObj.villages, false);
         }
     }
 
@@ -570,7 +647,7 @@
             return;
         }
 
-        const villages = villagesRaw.split(',').map(v => v.trim()).filter(v => v !== '');
+        const villages = villagesRaw.split(',').map(v => v.trim().replace(/\s+/g, ' ')).filter(v => v !== '');
         if (!villages.length) {
             status.style.color = '#dc2626';
             status.innerText = 'Enter at least one village name!';
@@ -583,11 +660,11 @@
         status.style.color = '#16a34a';
         status.innerText = usingCloudSync && synced
             ? `Saved & Synced to Cloud! GPO "${name}" (${user}) allocated to: ${villages.join(', ')}`
-            : `Saved! GPO "${name}" (${user}) allocated to: ${villages.join(', ')}`;
+            : `Saved locally (Cloud error: ${lastCloudError || 'offline'})! GPO "${name}" (${user}) allocated to: ${villages.join(', ')}`;
 
         clearGpoForm(false);
         refreshAdminUI();
-        setupViewerFilters(Object.keys(appData.villageData));
+        setupViewerFilters(Object.keys(appData.villageData), true);
     }
 
     function editGPO(username) {
@@ -635,6 +712,9 @@
             storageInfo.innerText = `Storage: Session memory active (${gpoKeys.length} GPOs in current tab).`;
         }
 
+        const prevGpo = gpoSelect.value;
+        const prevVillage = document.getElementById('adminVillageSelect').value;
+
         tbody.innerHTML = '';
         gpoSelect.innerHTML = '<option value="">-- Select GPO --</option>';
 
@@ -648,7 +728,8 @@
             gpoSelect.innerHTML += `<option value="${u}">${g.name} (${u})</option>`;
 
             const villageBadges = g.villages.map(v => {
-                const count = appData.villageData[v] ? appData.villageData[v].length : 0;
+                const records = getRecordsForVillage(v);
+                const count = records.length;
                 const tag = count > 0 ? `✅ ${v} (${count})` : `⏳ ${v} (No file)`;
                 return `<span class="badge">${tag}</span>`;
             }).join(' ');
@@ -666,6 +747,14 @@
                 </tr>
             `;
         });
+
+        if (prevGpo && appData.gpos[prevGpo]) {
+            gpoSelect.value = prevGpo;
+            populateAdminVillageDropdown();
+            if (prevVillage) {
+                document.getElementById('adminVillageSelect').value = prevVillage;
+            }
+        }
     }
 
     function populateAdminVillageDropdown() {
@@ -675,7 +764,8 @@
 
         if (selectedGpo && appData.gpos[selectedGpo]) {
             appData.gpos[selectedGpo].villages.forEach(v => {
-                vSelect.innerHTML += `<option value="${v}">${v}</option>`;
+                const cleanV = String(v).trim();
+                vSelect.innerHTML += `<option value="${cleanV}">${cleanV}</option>`;
             });
         }
     }
@@ -685,9 +775,17 @@
         if (!matrix || !matrix.length) return [];
 
         let headerRowIndex = 0;
-        for (let i = 0; i < Math.min(matrix.length, 6); i++) {
+        for (let i = 0; i < Math.min(matrix.length, 10); i++) {
             const rowStr = matrix[i].map(c => String(c).toLowerCase()).join(' ');
-            if (rowStr.includes('s.no') || rowStr.includes('khata') || rowStr.includes('survey') || rowStr.includes('pattadar')) {
+            if (
+                rowStr.includes('s.no') ||
+                rowStr.includes('sno') ||
+                rowStr.includes('khata') ||
+                rowStr.includes('survey') ||
+                rowStr.includes('sy') ||
+                rowStr.includes('pattadar') ||
+                rowStr.includes('passbook')
+            ) {
                 headerRowIndex = i;
                 break;
             }
@@ -716,7 +814,7 @@
     }
 
     function handleExcelUpload() {
-        const village = document.getElementById('adminVillageSelect').value;
+        const village = document.getElementById('adminVillageSelect').value.trim();
         const fileInput = document.getElementById('excelFileInput');
         const status = document.getElementById('uploadStatus');
 
@@ -727,9 +825,12 @@
         }
         if (!fileInput.files.length) {
             status.style.color = '#dc2626';
-            status.innerText = 'Please select an Excel (.xls / .xlsx) file!';
+            status.innerText = 'Please select an Excel (.xls / .xlsx / .csv) file!';
             return;
         }
+
+        status.style.color = '#0284c7';
+        status.innerText = 'Reading and uploading file...';
 
         const file = fileInput.files[0];
         const reader = new FileReader();
@@ -747,18 +848,29 @@
                     return;
                 }
 
+                // Remove any older differently-cased keys for the same village
+                const normTarget = normalizeVillageKey(village);
+                Object.keys(appData.villageData).forEach(existingKey => {
+                    if (normalizeVillageKey(existingKey) === normTarget && existingKey !== village) {
+                        delete appData.villageData[existingKey];
+                    }
+                });
+
                 const formattedRows = parsedRows.map(row => ({ Village: village, ...row }));
                 appData.villageData[village] = formattedRows;
                 const synced = await saveData();
 
-                status.style.color = '#16a34a';
-                status.innerText = usingCloudSync && synced
-                    ? `Success! Uploaded & Synced ${formattedRows.length} records for "${village}".`
-                    : `Success! Updated ${formattedRows.length} records for "${village}".`;
+                if (usingCloudSync && synced) {
+                    status.style.color = '#16a34a';
+                    status.innerText = `Success! Uploaded & Synced ${formattedRows.length} records for "${village}".`;
+                } else {
+                    status.style.color = '#d97706';
+                    status.innerText = `Saved ${formattedRows.length} records locally for "${village}", but Cloud Sync failed (${lastCloudError || 'check connection/file size'}).`;
+                }
                 fileInput.value = '';
 
                 refreshAdminUI();
-                setupViewerFilters(Object.keys(appData.villageData));
+                setupViewerFilters(Object.keys(appData.villageData), true);
             } catch (err) {
                 status.style.color = '#dc2626';
                 status.innerText = 'Error reading Excel file. Check file format.';
@@ -770,17 +882,6 @@
     }
 
     // --- VIEWER, FILTERS & SEARCH ---
-    function setupViewerFilters(allowedVillages) {
-        const vFilter = document.getElementById('filterVillage');
-        vFilter.innerHTML = '<option value="">All Allocated Villages</option>';
-
-        allowedVillages.forEach(v => {
-            vFilter.innerHTML += `<option value="${v}">${v}</option>`;
-        });
-
-        onVillageFilterChange();
-    }
-
     function getBaseSurvey(row) {
         const baseKey = Object.keys(row).find(k => k.toLowerCase().trim() === 'base survey no' || k.toLowerCase().includes('base survey'));
         const fallbackKey = Object.keys(row).find(k => k.toLowerCase().includes('survey') || k.toLowerCase().includes('sy'));
@@ -801,17 +902,41 @@
     }
 
     function onVillageFilterChange() {
-        const selectedVillage = document.getElementById('filterVillage').value;
+        const selectedVillage = document.getElementById('filterVillage').value.trim();
+        const sFilter = document.getElementById('filterSurvey');
+        const kFilter = document.getElementById('filterKhata');
+        const searchBox = document.getElementById('searchBox');
         const allowedVillages = currentRole === 'admin'
             ? Object.keys(appData.villageData)
-            : appData.gpos[currentUser].villages;
+            : (appData.gpos[currentUser]?.villages || []);
 
-        activeRecords = [];
-        allowedVillages.forEach(v => {
-            if ((!selectedVillage || v === selectedVillage) && appData.villageData[v]) {
-                activeRecords = activeRecords.concat(appData.villageData[v]);
-            }
-        });
+        const isAllowed = selectedVillage && allowedVillages.some(v => normalizeVillageKey(v) === normalizeVillageKey(selectedVillage));
+
+        // Do not load or render records until a specific village is chosen
+        if (!isAllowed) {
+            activeRecords = [];
+            currentFilteredRecords = [];
+            sFilter.innerHTML = '<option value="">All Base Survey Numbers</option>';
+            kFilter.innerHTML = '<option value="">All Khata Numbers</option>';
+            searchBox.value = '';
+            sFilter.disabled = true;
+            kFilter.disabled = true;
+            searchBox.disabled = true;
+            searchBox.placeholder = 'Select a village first...';
+
+            document.getElementById('recordCount').innerText = 'Select a village to view records';
+            document.getElementById('pahaniHead').innerHTML = '';
+            document.getElementById('pahaniBody').innerHTML =
+                '<tr><td style="text-align:center; padding: 2rem; color: #64748b;">Please select a village from the dropdown above to load Pahani records.</td></tr>';
+            return;
+        }
+
+        sFilter.disabled = false;
+        kFilter.disabled = false;
+        searchBox.disabled = false;
+        searchBox.placeholder = 'Name, Passbook, Survey, Khata...';
+
+        activeRecords = getRecordsForVillage(selectedVillage);
 
         const surveySet = new Set();
         const khataSet = new Set();
@@ -824,21 +949,23 @@
             if (khataNo) khataSet.add(khataNo);
         });
 
-        const sFilter = document.getElementById('filterSurvey');
+        const prevSurvey = sFilter.value;
         sFilter.innerHTML = '<option value="">All Base Survey Numbers</option>';
         Array.from(surveySet)
             .sort((a, b) => Number(a) - Number(b) || a.localeCompare(b))
             .forEach(sy => {
                 sFilter.innerHTML += `<option value="${sy}">${sy}</option>`;
             });
+        if (prevSurvey && surveySet.has(prevSurvey)) sFilter.value = prevSurvey;
 
-        const kFilter = document.getElementById('filterKhata');
+        const prevKhata = kFilter.value;
         kFilter.innerHTML = '<option value="">All Khata Numbers</option>';
         Array.from(khataSet)
             .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
             .forEach(kh => {
                 kFilter.innerHTML += `<option value="${kh}">${kh}</option>`;
             });
+        if (prevKhata && khataSet.has(prevKhata)) kFilter.value = prevKhata;
 
         applyFilters();
     }
@@ -869,7 +996,7 @@
         tbody.innerHTML = '';
 
         if (!rows.length) {
-            tbody.innerHTML = '<tr><td style="text-align:center; padding: 2rem; color: #64748b;">No records found.</td></tr>';
+            tbody.innerHTML = '<tr><td style="text-align:center; padding: 2rem; color: #64748b;">No records found for this village.</td></tr>';
             return;
         }
 
@@ -885,26 +1012,26 @@
     // --- EXPORT TO EXCEL & PRINT / PDF ---
     function exportToExcel() {
         if (!currentFilteredRecords.length) {
-            alert('No records to export!');
+            alert('Please select a village with records to export!');
             return;
         }
         const ws = XLSX.utils.json_to_sheet(currentFilteredRecords);
         const wb = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(wb, ws, 'Pahani_Records');
 
-        const villageTag = document.getElementById('filterVillage').value || 'Cluster';
+        const villageTag = document.getElementById('filterVillage').value || 'Village';
         XLSX.writeFile(wb, `MandaInfo_${villageTag}_Pahani.xlsx`);
     }
 
     function printOrSavePdf() {
         if (!currentFilteredRecords.length) {
-            alert('No records to print!');
+            alert('Please select a village with records to print!');
             return;
         }
         window.print();
     }
 
-    syncFromSource();
+    syncFromSource({ refreshUiOnChange: true });
 </script>
 
 </body>
